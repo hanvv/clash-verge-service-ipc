@@ -12,25 +12,32 @@ use shared::run_command;
 use shared::uninstall_old_service;
 use shared::{enter_repair_gate, run_maintenance_if_requested};
 
-/// Removes approved cores after service deletion. Locked files are left for a later retry.
+/// Removes approved payloads after service deletion. Locked files are left for a later retry.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn remove_installed_cores() {
+fn remove_installed_payloads() {
     let paths = match clash_verge_service_ipc::service_paths() {
         Ok(paths) => paths,
         Err(error) => {
-            eprintln!("Could not locate core directory for cleanup: {error}");
+            eprintln!("Could not locate the service payload directory for cleanup: {error}");
             return;
         }
     };
     let cores = paths.core_dir();
     #[cfg(windows)]
     remove_core_firewall_rules(&cores);
-    match std::fs::remove_dir_all(&cores) {
+    remove_payload_directory(&cores, "core");
+    remove_payload_directory(&paths.helper_dir(), "helper");
+}
+
+/// A helper file is only reachable while a running helper holds it open; report and continue.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn remove_payload_directory(directory: &std::path::Path, kind: &str) {
+    match std::fs::remove_dir_all(directory) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => eprintln!(
-            "Could not remove core directory {cores:?}: {error}. \
-             A process may still hold a core open; this does not affect the uninstall."
+            "Could not remove {kind} directory {directory:?}: {error}. \
+             A process may still hold a file open; this does not affect the uninstall."
         ),
     }
 }
@@ -142,7 +149,7 @@ fn main() -> Result<(), Error> {
     if let Err(error) = shared::repair_active_owner_state() {
         eprintln!("Warning: failed to repair active owner state during uninstall: {error:#}");
     }
-    remove_installed_cores();
+    remove_installed_payloads();
 
     Ok(())
 }
@@ -187,7 +194,7 @@ fn main() -> Result<(), Error> {
     if let Err(error) = shared::repair_active_owner_state() {
         eprintln!("Warning: failed to repair active owner state during uninstall: {error:#}");
     }
-    remove_installed_cores();
+    remove_installed_payloads();
 
     Ok(())
 }
@@ -271,7 +278,7 @@ fn main() -> anyhow::Result<()> {
     // A fallback publish may have displaced a locked service image aside; best-effort.
     let _ = std::fs::remove_file(target.with_extension(clash_verge_service_ipc::CORE_DISPLACED_EXTENSION));
     shared::repair_active_owner_state()?;
-    remove_installed_cores();
+    remove_installed_payloads();
     println!("Service uninstalled successfully. Resource cleanup warnings can be ignored.");
     Ok(())
 }
